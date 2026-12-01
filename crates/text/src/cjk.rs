@@ -412,6 +412,26 @@ pub fn font_files(script: CjkScript) -> Vec<FontFile> {
             TraditionalChinese => vec![w("msjh.ttc", "Microsoft JhengHei"), w("msjh.ttf", ""), w("mingliu.ttc", "")],
             Korean => vec![w("malgun.ttf", ""), w("gulim.ttc", "")],
         }
+    } else if cfg!(target_os = "ios") {
+        // iOS: 沙盒下读不到系统字体目录，且 iOS 18+ 苹方是 hvgl 私有格式
+        // （skrifa 解析不了），因此从 app bundle 加载打包进包的标准 OTF
+        // 中文字体 NotoSansCJKsc-Regular.otf。
+        //
+        // Noto Sans CJK SC 是单文件 OTF（非 .ttc 集合），family 名
+        // "Noto Sans CJK SC" 会由 skrifa 从 name 表读取并匹配。
+        let noto_path = ios_bundle_font_path();
+        let candidates: Vec<FontFile> = noto_path
+            .into_iter()
+            .map(|path| FontFile { path, family: "Noto Sans CJK SC".to_string() })
+            // 附加相对路径兜底（当前工作目录）
+            .chain([FontFile {
+                path: "NotoSansCJKsc-Regular.otf".into(),
+                family: "Noto Sans CJK SC".to_string(),
+            }])
+            .collect();
+        // Noto Sans CJK SC 覆盖简中；繁/日/韩也用它兜底（至少中文不再乱码）。
+        // 如需更精确的字形，可再打包 TC/JP/KR 三个 otf 并分别指定 family。
+        candidates
     } else {
         // One Noto Sans CJK collection covers all four scripts; the face picks the glyph forms.
         let noto = match script {
@@ -529,6 +549,55 @@ pub fn mac_pingfang() -> Option<std::path::PathBuf> {
             }
         }
     }
+    None
+}
+
+
+/// 定位 iOS app bundle 内的中文字体文件路径。
+///
+/// iOS 上无法访问系统字体目录，且系统苹方是 hvgl 私有格式（Rust 字体库无法解析），
+/// 因此改为从 app bundle 内加载随包分发的标准 OTF 字体 NotoSansCJKsc-Regular.otf。
+///
+/// 依次尝试:
+///   1. 环境变量 `PHOTOCRAFT_CJK_FONT`（便于调试/覆盖）
+///   2. 当前可执行文件所在目录下的 `NotoSansCJKsc-Regular.otf`
+///      （Xcode 打包后，可执行文件与 bundle 资源同目录）
+///   3. 当前工作目录下的 `NotoSansCJKsc-Regular.otf`（相对路径兜底）
+#[cfg(target_os = "ios")]
+fn ios_bundle_font_path() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+
+    // 1. 环境变量覆盖（调试用）
+    if let Ok(p) = std::env::var("PHOTOCRAFT_CJK_FONT") {
+        let path = PathBuf::from(p);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+
+    // 2. 可执行文件所在目录（app bundle 根目录）
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let candidate = dir.join("NotoSansCJKsc-Regular.otf");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    // 3. 当前工作目录（相对路径兜底）
+    let relative = PathBuf::from("NotoSansCJKsc-Regular.otf");
+    if relative.is_file() {
+        return Some(relative);
+    }
+
+    None
+}
+
+// 非 iOS 平台提供空实现（避免未使用函数告警）
+#[cfg(not(target_os = "ios"))]
+#[allow(dead_code)]
+fn ios_bundle_font_path() -> Option<std::path::PathBuf> {
     None
 }
 
