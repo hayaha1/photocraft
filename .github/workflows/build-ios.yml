@@ -1,0 +1,98 @@
+# =============================================================================
+# GitHub Actions 云端编译 iOS 版 PhotoCraft
+# 触发方式: 手动触发 (workflow_dispatch)
+# 说明: 此文件放在 main 分支（GitHub Actions 只识别默认分支的 workflow），
+#       编译时 checkout feat/native-ipados-preview 分支的代码（含 iOS 移植 + 中文修复）。
+# =============================================================================
+
+name: Build iOS (photocraft-ios)
+
+on:
+  workflow_dispatch:          # 手动触发
+
+jobs:
+  build-ios:
+    runs-on: macos-latest     # ★ 必须 macOS runner（iOS 交叉编译需要 Xcode）
+
+    steps:
+      - name: Checkout iOS 分支源码
+        uses: actions/checkout@v4
+        with:
+          ref: feat/native-ipados-preview
+          submodules: recursive
+
+      # 安装 Rust 工具链 + iOS target
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      # 缓存 cargo 依赖，加速后续构建
+      - name: 缓存 cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-ios-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-ios-
+
+      # 编译 iOS 二进制
+      - name: 编译 photocraft-ios (aarch64-apple-ios)
+        run: |
+          export IPHONEOS_DEPLOYMENT_TARGET=17.0
+          cargo build \
+            --package photocraft-ios \
+            --target aarch64-apple-ios \
+            --release \
+            --locked
+
+      # 上传编译产物
+      - name: 上传 iOS 二进制产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: photocraft-ios-binary
+          path: |
+            target/aarch64-apple-ios/release/photocraft-ios
+          retention-days: 30
+
+      # 组装 .app 并打包成 IPA（未签名，你之后自己签名）
+      - name: 组装 .app 并打包 IPA
+        run: |
+          set -eux
+          APP_NAME="PhotoCraft"
+          APP_DIR="${APP_NAME}.app"
+          BIN="target/aarch64-apple-ios/release/photocraft-ios"
+
+          # 1. 创建 .app 结构
+          rm -rf "${APP_DIR}"
+          mkdir -p "${APP_DIR}"
+
+          # 2. 拷贝二进制
+          cp "${BIN}" "${APP_DIR}/${APP_NAME}"
+
+          # 3. 拷贝中文字体（关键！）
+          cp "NotoSansCJKsc-Regular.otf" "${APP_DIR}/" || echo "警告: 未找到字体文件"
+
+          # 4. 拷贝 Info.plist（如有）
+          if [ -f "packaging/ios/Info.plist" ]; then
+            cp "packaging/ios/Info.plist" "${APP_DIR}/"
+          fi
+
+          # 5. 打包成 Payload/xxx.app 结构并 zip 成 IPA
+          rm -rf Payload && mkdir Payload
+          cp -r "${APP_DIR}" "Payload/${APP_NAME}.app"
+          zip -r "photocraft-ios-unsigned.ipa" Payload
+
+          echo "=== 产物清单 ==="
+          ls -lh "photocraft-ios-unsigned.ipa" "${BIN}"
+
+      # 上传 IPA
+      - name: 上传未签名 IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: photocraft-ios-unsigned-ipa
+          path: photocraft-ios-unsigned.ipa
+          retention-days: 30
