@@ -2,11 +2,17 @@
 use eframe::{App, Frame, egui};
 use photocraft_ui_egui::PhotocraftApp;
 
-pub struct IosShell(pub PhotocraftApp, pub crate::touch_guard::TouchGuard);
+pub struct IosShell(pub PhotocraftApp, pub crate::touch_guard::TouchGuard, pub crate::two_finger_tap::TwoFingerTap);
 
 impl App for IosShell {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut Frame) {
         crate::scene::poll_file_picker(ctx);
+        // A completed two-finger tap becomes an Undo here, between input and draw, so the tap
+        // never reaches the editor as paint or navigation.
+        if self.2.consume() {
+            let _ = self.0.run("edit.undo", serde_json::json!({}));
+            ctx.request_repaint();
+        }
         self.0.logic(ctx, frame);
     }
 
@@ -43,7 +49,11 @@ impl App for IosShell {
         // On the Home screen its initial placeholder overlaps menus and document buttons.
         let has_canvas = !self.0.ui.chrome.shows_home(self.0.session.documents().len(), self.0.session.prefs().general.auto_show_home_screen)
             && self.0.session.active().is_some();
-        self.1.filter(input, if over_popup || !has_canvas { egui::Rect::NOTHING } else { self.0.last_canvas_rect });
+        let canvas = if over_popup || !has_canvas { egui::Rect::NOTHING } else { self.0.last_canvas_rect };
+        self.1.filter(input, canvas);
+        // Two-finger tap is judged against the same canvas rect, before the tap's touches are
+        // turned into pointer events by `TouchGuard`.
+        self.2.feed(input, canvas);
         crate::scene::drain_pencil_hover(input, ctx.zoom_factor());
         // winit can sample zero insets before our scene attachment, with no later resize.
         // Query the actual retained window each frame, including after rotation or resume.
