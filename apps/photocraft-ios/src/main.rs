@@ -17,6 +17,8 @@ mod scene;
 mod shell;
 #[cfg(any(target_os = "ios", test))]
 mod touch_guard;
+#[cfg(any(target_os = "ios", test))]
+mod two_finger_tap;
 
 #[cfg(target_os = "ios")]
 fn main() -> eframe::Result {
@@ -55,7 +57,7 @@ fn main() -> eframe::Result {
                 log::info!("photocraft-ios: wgpu backend {:?}", render_state.adapter.get_info().backend);
                 app.set_wgpu(render_state);
             }
-            Ok(Box::new(shell::IosShell(app, Default::default())))
+            Ok(Box::new(shell::IosShell(app, Default::default(), Default::default())))
         }),
     )
 }
