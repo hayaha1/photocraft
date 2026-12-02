@@ -1,23 +1,21 @@
 # =============================================================================
 # GitHub Actions 云端编译 iOS 版 PhotoCraft
-# 文件放置位置: <你的仓库>/.github/workflows/build-ios.yml
-#
-# 作用: 用 GitHub 免费的 macOS runner（自带 Xcode + 能装 Rust iOS toolchain），
-#       编译出 aarch64-apple-ios 的 photocraft-ios 二进制。
-#       产物下载回来后，你再用自己的证书签名打包成 IPA 安装。
+# 产物: 未签名 IPA（含中文字体 + 双指撤回功能）
+# 可执行名: photocraft-ios，Bundle ID: ai.storyteller.photocraft
 # =============================================================================
 
 name: Build iOS (photocraft-ios)
 
 on:
-  workflow_dispatch:          # 手动触发（推荐，最灵活）
+  workflow_dispatch:          # 手动触发
   push:
     tags:
-      - "ios-*"               # 打 ios-* 标签也触发
+      - "ios-*"
 
 jobs:
   build-ios:
-    runs-on: macos-latest     # ★ 必须是 macOS runner（iOS 交叉编译需要 Xcode）
+    runs-on: macos-latest
+    timeout-minutes: 60
 
     steps:
       - name: Checkout 源码
@@ -25,13 +23,11 @@ jobs:
         with:
           submodules: recursive
 
-      # 安装 Rust 工具链 + iOS target
       - name: 安装 Rust 工具链
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
 
-      # 缓存 cargo 依赖，加速后续构建
       - name: 缓存 cargo
         uses: actions/cache@v4
         with:
@@ -43,7 +39,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-ios-
 
-      # 编译 iOS 二进制
       - name: 编译 photocraft-ios (aarch64-apple-ios)
         run: |
           export IPHONEOS_DEPLOYMENT_TARGET=17.0
@@ -53,47 +48,36 @@ jobs:
             --release \
             --locked
 
-      # 上传编译产物
-      - name: 上传 iOS 二进制产物
-        uses: actions/upload-artifact@v4
-        with:
-          name: photocraft-ios-binary
-          path: |
-            target/aarch64-apple-ios/release/photocraft-ios
-          retention-days: 30
-
-      # 打包成 IPA（需要签名，这里先产出未签名的 .app，你自己签名）
       - name: 组装 .app 并打包 IPA（未签名）
         run: |
           set -eux
-          APP_NAME="PhotoCraft"
-          APP_DIR="${APP_NAME}.app"
+          APP_NAME="photocraft-ios"
+          APP_DIR="PhotoCraft.app"
           BIN="target/aarch64-apple-ios/release/photocraft-ios"
 
           # 1. 创建 .app 结构
           rm -rf "${APP_DIR}"
           mkdir -p "${APP_DIR}"
 
-          # 2. 拷贝二进制
+          # 2. 拷贝二进制（文件名 = CFBundleExecutable 的值）
           cp "${BIN}" "${APP_DIR}/${APP_NAME}"
 
           # 3. 拷贝中文字体（关键！）
-          cp "NotoSansCJKsc-Regular.otf" "${APP_DIR}/" || echo "警告: 未找到 NotoSansCJKsc-Regular.otf，请确认已放入仓库根目录"
+          cp "NotoSansCJKsc-Regular.otf" "${APP_DIR}/" || echo "警告: 未找到 NotoSansCJKsc-Regular.otf"
 
-          # 4. 拷贝 Info.plist（如有）
-          if [ -f "packaging/ios/Info.plist" ]; then
-            cp "packaging/ios/Info.plist" "${APP_DIR}/"
-          fi
+          # 4. 写入正确替换好变量的 Info.plist（base64 内嵌，避免 YAML 缩进问题）
+          echo "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPCFET0NUWVBFIHBsaXN0IFBVQkxJQyAiLS8vQXBwbGUvL0RURCBQTElTVCAxLjAvL0VOIiAiaHR0cDovL3d3dy5hcHBsZS5jb20vRFREcy9Qcm9wZXJ0eUxpc3QtMS4wLmR0ZCI+CjxwbGlzdCB2ZXJzaW9uPSIxLjAiPgo8ZGljdD4KCTxrZXk+Q0ZCdW5kbGVEZXZlbG9wbWVudFJlZ2lvbjwva2V5PgoJPHN0cmluZz56aF9DTjwvc3RyaW5nPgoJPGtleT5DRkJ1bmRsZURpc3BsYXlOYW1lPC9rZXk+Cgk8c3RyaW5nPlBob3RvQ3JhZnQ8L3N0cmluZz4KCTxrZXk+Q0ZCdW5kbGVFeGVjdXRhYmxlPC9rZXk+Cgk8c3RyaW5nPnBob3RvY3JhZnQtaW9zPC9zdHJpbmc+Cgk8a2V5PkNGQnVuZGxlSWRlbnRpZmllcjwva2V5PgoJPHN0cmluZz5haS5zdG9yeXRlbGxlci5waG90b2NyYWZ0PC9zdHJpbmc+Cgk8a2V5PkNGQnVuZGxlSW5mb0RpY3Rpb25hcnlWZXJzaW9uPC9rZXk+Cgk8c3RyaW5nPjYuMDwvc3RyaW5nPgoJPGtleT5DRkJ1bmRsZU5hbWU8L2tleT4KCTxzdHJpbmc+UGhvdG9DcmFmdDwvc3RyaW5nPgoJPGtleT5DRkJ1bmRsZVBhY2thZ2VUeXBlPC9rZXk+Cgk8c3RyaW5nPkFQUEw8L3N0cmluZz4KCTxrZXk+Q0ZCdW5kbGVTaG9ydFZlcnNpb25TdHJpbmc8L2tleT4KCTxzdHJpbmc+MC4xNy4wPC9zdHJpbmc+Cgk8a2V5PkNGQnVuZGxlVmVyc2lvbjwva2V5PgoJPHN0cmluZz4wLjE3LjA8L3N0cmluZz4KCTxrZXk+TFNSZXF1aXJlc0lQaG9uZU9TPC9rZXk+Cgk8dHJ1ZS8+Cgk8a2V5Pk1pbmltdW1PU1ZlcnNpb248L2tleT4KCTxzdHJpbmc+MTcuMDwvc3RyaW5nPgoJPGtleT5VSUFwcGxpY2F0aW9uU3VwcG9ydHNJbmRpcmVjdElucHV0RXZlbnRzPC9rZXk+Cgk8dHJ1ZS8+Cgk8a2V5PlVJQXBwbGljYXRpb25TY2VuZU1hbmlmZXN0PC9rZXk+Cgk8ZGljdD4KCQk8a2V5PlVJQXBwbGljYXRpb25TdXBwb3J0c011bHRpcGxlU2NlbmVzPC9rZXk+CgkJPGZhbHNlLz4KCQk8a2V5PlVJU2NlbmVDb25maWd1cmF0aW9uczwva2V5PgoJCTxkaWN0PgoJCQk8a2V5PlVJV2luZG93U2NlbmVTZXNzaW9uUm9sZUFwcGxpY2F0aW9uPC9rZXk+CgkJCTxhcnJheT4KCQkJCTxkaWN0PgoJCQkJCTxrZXk+VUlTY2VuZUNvbmZpZ3VyYXRpb25OYW1lPC9rZXk+CgkJCQkJPHN0cmluZz5QaG90b0NyYWZ0PC9zdHJpbmc+CgkJCQkJPGtleT5VSVNjZW5lQ2xhc3NOYW1lPC9rZXk+CgkJCQkJPHN0cmluZz5VSVdpbmRvd1NjZW5lPC9zdHJpbmc+CgkJCQkJPGtleT5VSVNjZW5lRGVsZWdhdGVDbGFzc05hbWU8L2tleT4KCQkJCQk8c3RyaW5nPlBob3RvQ3JhZnRTY2VuZURlbGVnYXRlPC9zdHJpbmc+CgkJCQk8L2RpY3Q+CgkJCTwvYXJyYXk+CgkJPC9kaWN0PgoJPC9kaWN0PgoJPGtleT5VSUxhdW5jaFNjcmVlbjwva2V5PgoJPGRpY3QvPgoJPGtleT5VSVJlcXVpcmVkRGV2aWNlQ2FwYWJpbGl0aWVzPC9rZXk+Cgk8YXJyYXk+CgkJPHN0cmluZz5hcm02NDwvc3RyaW5nPgoJPC9hcnJheT4KCTxrZXk+VUlSZXF1aXJlc0Z1bGxTY3JlZW48L2tleT4KCTxmYWxzZS8+Cgk8a2V5PlVJU3VwcG9ydGVkSW50ZXJmYWNlT3JpZW50YXRpb25zfmlwYWQ8L2tleT4KCTxhcnJheT4KCQk8c3RyaW5nPlVJSW50ZXJmYWNlT3JpZW50YXRpb25Qb3J0cmFpdDwvc3RyaW5nPgoJCTxzdHJpbmc+VUlJbnRlcmZhY2VPcmllbnRhdGlvblBvcnRyYWl0VXBzaWRlRG93bjwvc3RyaW5nPgoJCTxzdHJpbmc+VUlJbnRlcmZhY2VPcmllbnRhdGlvbkxhbmRzY2FwZUxlZnQ8L3N0cmluZz4KCQk8c3RyaW5nPlVJSW50ZXJmYWNlT3JpZW50YXRpb25MYW5kc2NhcGVSaWdodDwvc3RyaW5nPgoJPC9hcnJheT4KPC9kaWN0Pgo8L3BsaXN0Pgo=" | base64 -d > "${APP_DIR}/Info.plist"
 
-          # 5. 打包成 Payload/xxx.app 结构并 zip 成 IPA
+          # 5. 打包成 Payload/PhotoCraft.app 结构并 zip 成 IPA
           rm -rf Payload && mkdir Payload
-          cp -r "${APP_DIR}" "Payload/${APP_NAME}.app"
+          cp -r "${APP_DIR}" "Payload/${APP_DIR}"
           zip -r "photocraft-ios-unsigned.ipa" Payload
 
           echo "=== 产物清单 ==="
           ls -lh "photocraft-ios-unsigned.ipa" "${BIN}"
+          echo "=== Info.plist 校验 ==="
+          cat "${APP_DIR}/Info.plist" | head -20
 
-      # 上传 IPA
       - name: 上传未签名 IPA
         uses: actions/upload-artifact@v4
         with:
